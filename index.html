@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Buscador de Inventario</title>
+<meta name="claude:search" content="Buscador del inventario de vehículos usados a partir de un Excel: se buscan carros por marca, modelo, año, precio, transmisión, color, ciudad o placa. Copia fichas completas de un vehículo o resúmenes de hasta cuatro para enviar a clientes. Lee la hoja de cada compraventa y marca en rojo los vehículos que solo aparecen en la hoja principal.">
 <style>
 :root{--bg:#f5f6f8;--card:#fff;--tx:#14181f;--mut:#667085;--bd:#e1e5ea;--ac:#0b6bcb;--acx:#fff;--ok:#0f8a4f;--er:#c4320a;--wa:#e8f1fc;--wn:#fdf0d5;--wnx:#7a4a00;--sh:rgba(16,24,40,.12);box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12151a;--card:#1b2028;--tx:#eef1f5;--mut:#98a2b3;--bd:#2c333d;--ac:#5aa6f5;--acx:#08111c;--ok:#4ade80;--er:#f97066;--wa:#222b38;--wn:#3a2c12;--wnx:#f5c76b;--sh:rgba(0,0,0,.45);color-scheme:dark}}
@@ -59,6 +60,9 @@ input[type=checkbox]{width:18px;height:18px;padding:0;accent-color:var(--ac)}
 .hint{font-size:.8rem;color:var(--mut);margin-top:6px}
 .fi{background:var(--card);border:1px solid var(--bd);border-radius:14px;padding:14px;margin-top:12px}
 .fi.sel{border-color:var(--ac);box-shadow:0 0 0 1px var(--ac)}
+.fi.anom{border-color:var(--er);box-shadow:0 0 0 1px var(--er)}
+.fi.anom pre{color:var(--er)}
+.anomTxt{color:var(--er);font-weight:600;font-size:.85rem;margin:0 0 8px}
 .fi pre{margin:0 0 10px;white-space:pre-wrap;word-break:break-word;font:inherit}
 .fi .act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .pick{flex-direction:row;align-items:center;gap:8px;font-size:.9rem;color:var(--tx);margin-left:auto;cursor:pointer;padding:6px 4px}
@@ -110,7 +114,7 @@ body.hasbar #toast{bottom:calc(110px + env(safe-area-inset-bottom,0px))}
 <label>Ciudad<select id="ciudad"><option value="">Todas</option></select></label>
 </div>
 <datalist id="dm"></datalist><datalist id="dc"></datalist>
-<div class="row"><label style="flex-direction:row;align-items:center;gap:6px;font-size:.9rem;color:var(--tx)"><input type="checkbox" id="cita"> Incluir CITA PREVIA</label><label style="flex-direction:row;align-items:center;gap:6px;font-size:.9rem;color:var(--tx)"><input type="checkbox" id="ocultas"> Incluir ocultas del Excel</label><span class="s"></span><button id="clr">Limpiar</button></div>
+<div class="row"><label style="flex-direction:row;align-items:center;gap:6px;font-size:.9rem;color:var(--tx)"><input type="checkbox" id="cita"> Incluir CITA PREVIA</label><label style="flex-direction:row;align-items:center;gap:6px;font-size:.9rem;color:var(--tx)"><input type="checkbox" id="ocultas"> Incluir ocultas del Excel</label><label style="flex-direction:row;align-items:center;gap:6px;font-size:.9rem;color:var(--tx)"><input type="checkbox" id="anomf"> Solo los que están en rojo</label><span class="s"></span><button id="clr">Limpiar</button></div>
 <div class="chips" id="chips"></div>
 </div>
 
@@ -152,13 +156,14 @@ const MIN_EXACTOS_SIN_PARECIDOS=6;// con esta cantidad de coincidencias (o más)
 const MAX_TANDA=4;                // vehículos por tanda en el resumen
 
 const $=s=>document.querySelector(s);
-const N=s=>String(s==null?"":s).normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().replace(/\s+/g," ").trim();
+const INV=/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202f\u2060-\u206f\ufeff\ufff0-\uffff]/g;   // caracteres invisibles pegados desde otras apps ("￼ALFA AUTOS")
+const N=s=>String(s==null?"":s).replace(INV,"").normalize("NFD").replace(/[̀-ͯ]/g,"").toUpperCase().replace(/\s+/g," ").trim();
 const K=s=>N(s).replace(/[^A-Z0-9#]/g,"");
 const MES=["enero","febrero","marzo","abril","mayo","junio","julio","agosto","septiembre","octubre","noviembre","diciembre"];
 const ACC={BOGOTA:"Bogotá",MEDELLIN:"Medellín",IBAGUE:"Ibagué",CUCUTA:"Cúcuta",MONTERIA:"Montería",POPAYAN:"Popayán",CHIA:"Chía",ZIPAQUIRA:"Zipaquirá",ITAGUI:"Itagüí",FUSAGASUGA:"Fusagasugá",FACATATIVA:"Facatativá",GIRARDOT:"Girardot",SEDAN:"Sedán",COUPE:"Coupé"};
-const tc=s=>String(s).toLowerCase().replace(/(^|[\s.\-\/(])\S/g,m=>m.toUpperCase()).replace(/[A-Za-zÀ-ÿ]+/g,w=>ACC[N(w)]||w);
+const tc=s=>String(s).toLowerCase().replace(/(^|[\s.\-\/(])\S/g,m=>m.toUpperCase()).replace(/[A-Za-zÀ-ÿ]+/g,w=>ACC[N(w)]||(/^[b-df-hj-np-tv-z]{2,3}$/i.test(w)?w.toUpperCase():w));   // "Vl" → "VL"
 const fmt=n=>String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g,".");
-const txt=x=>{const s=String(x==null?"":x).trim();return(/^[*\s\-.]*$/.test(s)||/^(N\/?A|NA|NO APLICA)$/i.test(s))?"":s.replace(/\s+/g," ")};
+const txt=x=>{const s=String(x==null?"":x).replace(INV,"").trim();return(/^[*\s\-.]*$/.test(s)||/^(N\/?A|NA|NO APLICA)$/i.test(s))?"":s.replace(/\s+/g," ")};
 const mesK=()=>{const d=new Date();return d.getFullYear()*12+d.getMonth()+1};
 const isR66=x=>/\b(ROUTE|RUTA) ?66\b/.test(N(x).replace(/[^A-Z0-9 ]/g," ").replace(/\s+/g," "));
 let ALL=[],VIS=[],RES=[],EXC=[],SHOWN=10,LOADED=null,VOC=null,SEL=[];
@@ -191,7 +196,7 @@ function brand(x){
 }
 function estado(x){
   const e=N(x);
-  if(/^DISP/.test(e))return"DISPONIBLE";
+  if(/^DISP/.test(e)||/PLANTA/.test(e))return"DISPONIBLE";   // "PLANTA" = en el patio, disponible
   if(/^SEPAR/.test(e))return"SEPARADO";
   if(/CITA/.test(e))return"CITA PREVIA";
   return e;
@@ -256,8 +261,9 @@ const TRIMS=("GRAND TOURING LX|GRAND TOURING|TOURING SPORT|CARBON EDITION|SIGNAT
 const ORIGEN=/^(JAPONESA|EUROPEA|AMERICANA|ASIATICA|MEXICANA|NACIONAL|IMPORTADA|COLOMBIANA|BRASILERA|CHINA|COREANA|BASE|FULL)$/;
 const TRIM_RE=new RegExp("(^|[^A-Z0-9-])("+TRIMS.map(t=>t.replace(/[-]/g,"\\-")).join("|")+")(?![A-Z0-9-])","g");
 function trimIn(o){                                   // ignora "1.6 LT" (litros), no es versión
-  for(const m of o.matchAll(TRIM_RE)){const pre=o.slice(0,m.index+m[1].length);if(!(m[2].length<=3&&/\d[.,]\d+ ?$/.test(pre)))return m[2]}
-  return"";
+  const f=[];
+  for(const m of o.matchAll(TRIM_RE)){const pre=o.slice(0,m.index+m[1].length);if(!(m[2].length<=3&&/\d[.,]\d+ ?$/.test(pre))&&!f.includes(m[2]))f.push(m[2]);if(f.length>=2)break}
+  return f.join(" ");
 }
 function version(col,obs,modelo,extra){
   const fix=t=>t.replace(/TORUING/g,"TOURING").replace(/\b(COMFORTILINE|CONFORTLINE)\b/g,"COMFORTLINE").replace(/\b4\s*[X*]\s*([24])\b/g,"4X$1").replace(/\bI ?- ?FORCE MA[XZ]\b/g,"I-FORCE MAX");
@@ -326,28 +332,49 @@ const ELE=/^E?LE?[CK]TRI[CK](?:O|A|OS|AS)?$/;
 const syn=t=>HYB.test(t)||t==="HEV"?"HIBRIDO":/^(MHEV|SHVS|MILD|MICRO)$/.test(t)?"MILD":/^(PHEV|PLUGIN|ENCHUFABLES?)$/.test(t)?"PHEV":ELE.test(t)?"ELECTRICO":t;
 const tokens=s=>N(s).replace(/ PLUG ?-? ?IN\b/g," PLUGIN").replace(/[-\/]/g,"").split(" ").filter(t=>/[A-Z0-9]/.test(t)).map(syn);
 
-const HDR_ALIAS={ANIO:"ANO",AO:"ANO",ANOMODELO:"ANO",KILOMETRAJE:"KM",KMS:"KM",TRANSMISION:"CAJA",CILINDRAJE:"CC",CILINDRADA:"CC",PRECIOVENTA:"PRECIO",PRECIODEVENTA:"PRECIO",PRECIOPUBLICO:"PRECIO",DUENOS:"#DUENOS",NODUENOS:"#DUENOS",NDUENOS:"#DUENOS",TECNO:"TECNOMECANICA",REVISIONTECNOMECANICA:"TECNOMECANICA",TECNICOMECANICA:"TECNOMECANICA",TECNICOMECANICO:"TECNOMECANICA",RTM:"TECNOMECANICA",OBSERVACION:"OBSERVACIONES",OBS:"OBSERVACIONES",TIPOCOMBUSTIBLE:"COMBUSTIBLE",TIPODECOMBUSTIBLE:"COMBUSTIBLE",TIPOTRACCION:"TRACCION"};
+const HDR_ALIAS={ANIO:"ANO",AO:"ANO",ANOMODELO:"ANO",KILOMETRAJE:"KM",KMS:"KM",TRANSMISION:"CAJA",CILINDRAJE:"CC",CILINDRADA:"CC",PRECIOVENTA:"PRECIO",PRECIODEVENTA:"PRECIO",PRECIOPUBLICO:"PRECIO",DUENOS:"#DUENOS",NODUENOS:"#DUENOS",NDUENOS:"#DUENOS",TECNO:"TECNOMECANICA",REVISIONTECNOMECANICA:"TECNOMECANICA",TECNICOMECANICA:"TECNOMECANICA",TECNICOMECANICO:"TECNOMECANICA",RTM:"TECNOMECANICA",OBSERVACION:"OBSERVACIONES",OBS:"OBSERVACIONES",TIPOCOMBUSTIBLE:"COMBUSTIBLE",TIPODECOMBUSTIBLE:"COMBUSTIBLE",TIPOTRACCION:"TRACCION",MATRICULA:"CIUDAD",UBICACION:"ESTADO",TIPO:"CARROCERIA",TIPODECARROCERIA:"CARROCERIA"};
+const KNOWN=["MARCA","MODELO","ANO","PLACA","PRECIO","CAJA","KM","CC","ESTADO","SOCIO","OBSERVACIONES","COLOR","CARROCERIA","CIUDAD","SOAT","TECNOMECANICA"];
+const NICE_H=k=>({ANO:"AÑO",TECNOMECANICA:"TECNOMECÁNICA",CARROCERIA:"CARROCERÍA"}[k]||k);
+function lev(a,b){const d=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=d[0];d[0]=i;for(let j=1;j<=b.length;j++){const t=d[j];d[j]=Math.min(d[j]+1,d[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return d[b.length]}
 function readSheet(ws,need,name){
   const rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:true,defval:"",blankrows:true});
-  const r0=ws["!ref"]?XLSX.utils.decode_range(ws["!ref"]).s.r:0,RP=ws["!rows"]||[];   // RP[i].hidden = fila oculta (filtro)
-  const hi=rows.slice(0,25).findIndex(r=>{const k=r.map(K);return k.includes("MARCA")&&k.includes("MODELO")});
-  if(hi<0)return{err:"No encontré la fila de encabezados (MARCA, MODELO, AÑO, PRECIO…)"};
-  let h=rows[hi].map(K);const e=h.indexOf("RECLAMACIONES");if(e>=0)h=h.slice(0,e+1);
+  const rg=ws["!ref"]?XLSX.utils.decode_range(ws["!ref"]):{s:{r:0,c:0}},r0=rg.s.r,c0=rg.s.c,RP=ws["!rows"]||[];   // RP[i].hidden = fila oculta (filtro)
+  // fila de títulos = la que tenga más títulos conocidos (aunque uno esté mal escrito)
+  const score=r=>{const k=r.map(K).map(x=>HDR_ALIAS[x]||x);return KNOWN.filter(x=>k.includes(x)).length};
+  let hi=-1,best=0;rows.slice(0,25).forEach((r,i)=>{const s=score(r);if(s>best){best=s;hi=i}});
+  if(hi<0||best<3)return{err:"No encontré la fila de títulos (MARCA, MODELO, AÑO, PRECIO…)"};
+  const raw=rows[hi];let h=raw.map(K);const e=h.indexOf("RECLAMACIONES");if(e>=0)h=h.slice(0,e+1);
   const c={};h.forEach((x,i)=>{if(x&&!(x in c))c[x]=i});
   h.forEach((x,i)=>{const a=HDR_ALIAS[x];if(a&&!(a in c))c[a]=i});
+  // formato de matrícula (AUTOS ARANGO): LINEA = modelo y MODELO = año
+  if(!("ANO" in c)&&("LINEA" in c)&&("MODELO" in c)){c.ANO=c.MODELO;c.MODELO=c.LINEA;}
+  // UBICACION cuenta como ESTADO solo si trae estados (PLANTA, CITA PREVIA, VENDIDA…), no ciudades
+  if(h[c.ESTADO]==="UBICACION"){const vs=rows.slice(hi+1).map(r=>N(r[c.ESTADO])).filter(Boolean);if(vs.filter(v=>/^(DISP|PLANTA|CITA|VEND|SEPAR|ALIST|NO DISP)/.test(v)).length<vs.length/2)delete c.ESTADO;}
+  // títulos mal escritos: se toman igual y se avisa ("ERIA" en vez de MARCA, "PRECI", "ESTDO"…)
+  const fixes=[],used=()=>new Set(Object.entries(c).filter(([k])=>KNOWN.includes(k)||need.includes(k)).map(([,i])=>i));
+  for(const k of need){
+    if(k in c)continue;
+    const u=used();
+    let j=h.findIndex((x,i)=>x&&!u.has(i)&&!KNOWN.includes(HDR_ALIAS[x]||x)&&(lev(x,k)<=2||(x.length>=4&&(k.includes(x)||x.includes(k)))));
+    if(j<0&&k==="MARCA"&&("MODELO" in c)&&c.MODELO>0&&!u.has(c.MODELO-1)&&!KNOWN.includes(h[c.MODELO-1]))j=c.MODELO-1;   // MARCA va antes de MODELO
+    if(j>=0){c[k]=j;fixes.push("En la hoja "+String(name).trim()+", la celda "+XLSX.utils.encode_cell({r:r0+hi,c:c0+j})+" dice “"+(String(raw[j]).trim()||"(vacía)")+"” y debería decir "+NICE_H(k)+". La tomé como "+NICE_H(k)+"; corrígela en el Excel.");}
+  }
   const miss=need.filter(x=>!(x in c));
-  if(miss.length)return{err:"Faltan columnas "+miss.join(", ").replace("ANO","AÑO")};
-  return{name:String(name||"").trim(),g:(r,k)=>k in c?r[c[k]]:"",has:k=>k in c,
+  if(miss.length)return{err:"Faltan las columnas "+miss.map(NICE_H).join(", ")+". Títulos que encontré en la fila "+(r0+hi+1)+": "+raw.map(x=>String(x).trim()).filter(Boolean).slice(0,20).join(", ")};
+  return{name:String(name||"").trim(),g:(r,k)=>k in c?r[c[k]]:"",has:k=>k in c,fixes,
     rows:rows.slice(hi+1).map((r,j)=>{const i=r0+hi+1+j;return{r,fila:i+1,oculta:!!(RP[i]&&RP[i].hidden)}})};
 }
 const blank=r=>!r.some(x=>String(x).trim()!=="");
+const sheetKey=x=>N(x).replace(/ Y /g," ").replace(/\b20\d{2}\b/g,"").replace(/[^A-Z0-9]/g,"");   // "ROUTE 66 2026" = "Route66"
+const isCopy=n=>/^(COPY OF|COPIA DE|COPIA)\b|\(COPIA\)|\bCOPY\b/.test(N(n));
 function parseExcel(buf){
   const wb=XLSX.read(buf,{type:"array",cellStyles:true});
   let nm=wb.SheetNames.find(n=>N(n)==="INVENTARIO");
   if(!nm){if(wb.SheetNames.length===1)nm=wb.SheetNames[0];else throw new Error("No encontré la hoja INVENTARIO en el archivo.");}
   const inv=readSheet(wb.Sheets[nm],["MARCA","MODELO","ANO","PRECIO","ESTADO"],nm);
-  if(inv.err)throw new Error(inv.err+" en la hoja "+nm+".");
-  const seen=new Set(),out=[],sinPrecio=[],exc=[],ocultas={};let dup=0;
+  if(inv.err)throw new Error("Hoja "+nm.trim()+": "+inv.err+".");
+  const avisos=[...inv.fixes];
+  const seen=new Set(),out=[],sinPrecio=[],exc=[],ocultas={},anom=[];let dup=0;
   const base=(S,x)=>{
     const r=x.r,marca=brand(S.g(r,"MARCA")),modelo=txt(S.g(r,"MODELO")).toUpperCase();
     const pl=N(S.g(r,"PLACA")).replace(/[^A-Z0-9]/g,"");
@@ -356,10 +383,10 @@ function parseExcel(buf){
   };
   const skip=(b,why)=>{const e={...b,why};prep(e);exc.push(e);return false};   // guardado solo para explicar por qué no sale
   const later=[];
-  const add=(S,x,fijo)=>{
+  const add=(S,x,fijo,an)=>{
     const r=x.r,b=base(S,x);if(!b.marca&&!b.modelo)return false;
     // filas ocultas en el Excel (filtro): se leen al final, para que nunca le quiten el lugar a una fila visible con la misma placa
-    if(x.oculta&&!x.tarde){ocultas[S.name]=(ocultas[S.name]||0)+1;later.push([S,x,fijo]);return false;}
+    if(x.oculta&&!x.tarde){ocultas[S.name]=(ocultas[S.name]||0)+1;later.push([S,x,fijo,an]);return false;}
     const sfx=x.oculta?" · fila oculta en el Excel":"";
     const st=S.has("ESTADO")?estado(S.g(r,"ESTADO")):"DISPONIBLE";
     if(st!=="DISPONIBLE"&&st!=="CITA PREVIA")return skip(b,"estado "+(st||"vacío")+sfx);
@@ -371,29 +398,37 @@ function parseExcel(buf){
     const carr=txt(S.g(r,"CARROCERIA")).toUpperCase();
     const v={id:out.length,...b,price:price+(socio.startsWith("ALFA")?0:RECARGO),estado:st,socio,sk:N(socio).replace(/ Y /g," "),
       caja:caja(S.g(r,"CAJA")),km,motor:motor(S.g(r,"CC"),carr),color:txt(S.g(r,"COLOR")).toUpperCase(),carr,ciudad:txt(S.g(r,"CIUDAD")).toUpperCase(),
-      soat:fecha(S.g(r,"SOAT")),tec:fecha(S.g(r,"TECNOMECANICA")),oculta:!!x.oculta};
+      soat:fecha(S.g(r,"SOAT")),tec:fecha(S.g(r,"TECNOMECANICA")),oculta:!!x.oculta,anom:an||""};
+    if(an&&!x.oculta)anom.push(v);
     prep(v);out.push(v);return true;
   };
-  // ROUTE 66: solo desde su hoja individual (se lee primero para que sus placas ganen si están repetidas)
-  const r66={hoja:"",filas:0,n:0,ign:0,err:""},r66p=new Set();
-  const nm66=wb.SheetNames.find(n=>n!==nm&&isR66(n));
-  if(nm66){
-    r66.hoja=nm66;
-    const S=readSheet(wb.Sheets[nm66],["MARCA","MODELO","PRECIO"],nm66);
-    if(S.err)r66.err=S.err;
-    else for(const x of S.rows){if(blank(x.r))continue;r66p.add(N(S.g(x.r,"PLACA")).replace(/[^A-Z0-9]/g,""));if(!x.oculta)r66.filas++;if(add(S,x,"ROUTE 66"))r66.n++;}
-  }
+  /* Hojas de cada compraventa (ALFA AUTOS, VL AUTOS, ROUTE 66 2026, AUTOS ARANGO…): son la fuente al día.
+     Se leen primero, así su versión de cada carro gana sobre la de INVENTARIO. Las copias ("Copy of…") se ignoran. */
+  const hojas=[],copias=[],byKey={};
+  const vis=wb.Workbook&&wb.Workbook.Sheets||[];
+  wb.SheetNames.forEach((n,i)=>{
+    if(n===nm||(vis[i]&&vis[i].Hidden))return;
+    if(isCopy(n)){copias.push(n.trim());return;}
+    const S=readSheet(wb.Sheets[n],["MARCA","MODELO","PRECIO"],n);
+    if(S.err){if(/^Faltan/.test(S.err))avisos.push("No pude leer la hoja “"+n.trim()+"”: "+S.err);return;}   // hojas que no son de carros se ignoran
+    if(S.fixes)avisos.push(...S.fixes);
+    const cnt={};if(S.has("SOCIO"))S.rows.forEach(x=>{const t=txt(S.g(x.r,"SOCIO")).toUpperCase();if(t)cnt[t]=(cnt[t]||0)+1});
+    const socio=Object.keys(cnt).sort((a,b)=>cnt[b]-cnt[a])[0]||N(n).replace(/\b20\d{2}\b/g,"").replace(/\s+/g," ").trim();
+    const h={hoja:n.trim(),socio,filas:0,n:0,placas:new Set()};
+    for(const x of S.rows){if(blank(x.r))continue;const p=N(S.g(x.r,"PLACA")).replace(/[^A-Z0-9]/g,"");if(p)h.placas.add(p);if(!x.oculta)h.filas++;if(add(S,x,socio))h.n++;}
+    hojas.push(h);(byKey[sheetKey(socio)]=byKey[sheetKey(socio)]||[]).push(h);
+  });
+  const enHoja=p=>hojas.some(h=>h.placas.has(p));
   for(const x of inv.rows){
     if(blank(x.r))continue;
-    if(isR66(inv.g(x.r,"SOCIO"))){             // ROUTE 66 en INVENTARIO: se ignora
-      r66.ign++;const b=base(inv,x);
-      if((b.marca||b.modelo)&&!(b.placa&&r66p.has(b.placa)))skip(b,nm66?"es de ROUTE 66 y no está en su hoja “"+nm66+"”":"es de ROUTE 66 y el archivo no tiene su hoja");
-      continue;
-    }
-    add(inv,x,null);
+    const pl=N(inv.g(x.r,"PLACA")).replace(/[^A-Z0-9]/g,"");
+    if(pl&&enHoja(pl))continue;                       // ya está en la hoja de una compraventa: manda la hoja
+    const hs=byKey[sheetKey(inv.g(x.r,"SOCIO"))];
+    // es de una compraventa que tiene hoja, pero no aparece en ella → se muestra en rojo
+    add(inv,x,null,hs?"Está en INVENTARIO (fila "+x.fila+") pero no en la hoja “"+hs[0].hoja+"”.":"");
   }
-  for(const[S,x,fijo]of later){x.tarde=true;add(S,x,fijo);}
-  return{out,sinPrecio,dup,r66,exc,ocultas};
+  for(const[S,x,fijo,an]of later){x.tarde=true;add(S,x,fijo,an);}
+  return{out,sinPrecio,dup,hojas,copias,anom,exc,ocultas,avisos};
 }
 
 /* ===== Socios ===== */
@@ -564,7 +599,7 @@ function rank(c){
   const any=CK.some(k=>c[k])||c.unk.length>0;
   if(c.unk.length&&!CK.some(k=>c[k]))return[];
   const motos=!!(c.carr||c.marca||c.modelo);   // las motos solo salen si se piden (carrocería, marca o modelo)
-  const pool=VIS.filter(v=>(v.estado==="DISPONIBLE"||($("#cita").checked&&v.estado==="CITA PREVIA"))&&(motos||famOf(v.carr)!=="MOTO")&&(!v.oculta||$("#ocultas").checked));
+  const pool=VIS.filter(v=>(v.estado==="DISPONIBLE"||($("#cita").checked&&v.estado==="CITA PREVIA"))&&(motos||famOf(v.carr)!=="MOTO")&&(!v.oculta||$("#ocultas").checked)&&(!$("#anomf").checked||!!v.anom));
   const mt=c.modelo?c.modelo.split(" ").filter(Boolean):[];
   const T=v=>({
     marca:!c.marca||N(v.marca).includes(N(c.marca)),
@@ -621,7 +656,7 @@ function chipsText(c){
   if(c.marca)P.push("Marca "+c.marca);if(c.modelo)P.push("Modelo "+c.modelo);
   if(c.ymin||c.ymax)P.push(c.ymin&&c.ymin===c.ymax?"Año "+c.ymin:"Año "+(c.ymin||"…")+"–"+(c.ymax||"…"));
   if(c.pmin||c.pmax)P.push("Precio "+(c.pmin?"$"+fmt(c.pmin):"…")+" – "+(c.pmax?"$"+fmt(c.pmax):"…"));
-  if(c.caja)P.push(c.caja==="AUT"?"Automática":"Mecánica");if(c.color)P.push("Color "+c.color);if(c.carr)P.push(c.carr);if(c.ciudad)P.push(c.ciudad);if(c.placa)P.push("Placa "+c.placa);
+  if(c.caja)P.push(c.caja==="AUT"?"Automática":"Mecánica");if(c.color)P.push("Color "+c.color);if(c.carr)P.push(c.carr);if(c.ciudad)P.push(c.ciudad);if(c.placa)P.push("Placa "+c.placa);if($("#anomf").checked)P.push("Solo los que están en rojo");
   return P.length?"Buscando: "+P.join(" · "):"";
 }
 function copy(t,msg){
@@ -708,6 +743,7 @@ function run(){
     if(r.g>1&&r.diff.length)tags.push(["Cambia: "+r.diff.join(", ")]);
     if(r.v.estado==="CITA PREVIA")tags.push(["Cita previa"]);
     if(r.v.oculta)tags.push(["Oculta en el Excel","w"]);
+    if(r.v.anom){box.classList.add("anom");const a=document.createElement("div");a.className="anomTxt";a.textContent="⚠ Algo anormal: "+r.v.anom+" Verifica si sigue disponible.";box.appendChild(a)}   // no se copia
     if(vencido(r.v.soat))tags.push(["SOAT vencido","w"]);
     if(vencido(r.v.tec))tags.push(["Tecno vencida","w"]);
     tags.forEach(([t,k])=>{const s=document.createElement("span");s.className="tag"+(k?" "+k:"");s.textContent=t;box.appendChild(s)});
@@ -751,20 +787,23 @@ function cuando(t){
 function showLoaded(){
   if(!LOADED)return;
   const dz=$("#drop"),m=$("#msg");
-  const{name,t,sinPrecio,dup,r66,ocultas,saved}=LOADED;
+  const{name,t,sinPrecio,dup,hojas,copias,anom,ocultas,avisos,saved}=LOADED;
   const vv=VIS.filter(v=>!v.oculta),d=vv.filter(v=>v.estado==="DISPONIBLE").length,ci=vv.length-d,oc=ALL.filter(v=>!v.oculta).length-vv.length;
   dz.classList.add("ld");$("#ldRow").hidden=false;
   $("#dropTxt").textContent="📄 "+(name||"Inventario");
   m.className="ok";m.textContent="✓ "+d+" vehículos disponibles"+(ci?" (+"+ci+" en cita previa)":"")+(oc?" · "+oc+" ocultos por filtro de socios":"");
   const det=[];
-  if(r66.hoja&&!r66.err)det.push("ROUTE 66: "+r66.n+" vehículo"+(r66.n!==1?"s":"")+" tomados de su hoja “"+r66.hoja+"” ("+r66.filas+" filas)"+(r66.ign?" · "+r66.ign+" filas suyas en INVENTARIO ignoradas":""));
-  else if(r66.hoja&&r66.err)det.push("⚠ No pude leer la hoja “"+r66.hoja+"”: "+r66.err+". ROUTE 66 no aparece.");
-  else if(r66.ign)det.push("⚠ No encontré la hoja ROUTE 66: sus "+r66.ign+" filas de INVENTARIO se ignoran, así que ROUTE 66 no aparece.");
+  const an=(anom||[]).filter(v=>!SOC_OFF.has(v.sk));
+  if(an.length)det.push("!"+an.length+(an.length>1?" vehículos están":" vehículo está")+" en INVENTARIO pero no en la hoja de su compraventa (salen en rojo): "+an.slice(0,6).map(v=>(v.placa||nombre(v))+" ("+tc(v.socio)+")").join(", ")+(an.length>6?"…":""));
+  if(hojas&&hojas.length)det.push("Tomados de la hoja de cada compraventa: "+hojas.map(h=>tc(h.socio)+" "+h.n).join(" · ")+". Lo demás sale de INVENTARIO.");
+  if(copias&&copias.length)det.push("Se ignoró "+(copias.length>1?"las hojas ":"la hoja ")+copias.map(c=>"“"+c+"”").join(", ")+" porque es una copia.");
   const ocx=Object.entries(ocultas||{});
   if(ocx.length)det.push("Filas ocultas en el Excel (filtro): "+ocx.map(([h,n])=>n+" en "+h).join(", ")+". Siguen escondidas; para verlas marca “Incluir ocultas del Excel”.");
-  if(sinPrecio.length)det.push(sinPrecio.length+" disponible"+(sinPrecio.length>1?"s":"")+" sin precio válido, no aparece"+(sinPrecio.length>1?"n":"")+": "+sinPrecio.slice(0,6).join(", ")+(sinPrecio.length>6?"…":""));
+  const sp=[...new Set(sinPrecio)];
+  if(sp.length)det.push(sp.length+" disponible"+(sp.length>1?"s":"")+" sin precio válido, no aparece"+(sp.length>1?"n":"")+": "+sp.slice(0,6).join(", ")+(sp.length>6?"…":""));
   if(dup)det.push(dup+" placa"+(dup>1?"s":"")+" repetida"+(dup>1?"s":"")+" (se tomó la primera)");
-  const dt=$("#det");dt.textContent="";det.forEach(x=>{const e=document.createElement("div");e.textContent=x;if(x[0]==="⚠")e.className="wn";dt.appendChild(e)});
+  (avisos||[]).forEach(a=>det.unshift("⚠ "+a));   // títulos mal escritos en el Excel, primero
+  const dt=$("#det");dt.textContent="";det.forEach(x=>{const e=document.createElement("div");if(x[0]==="!"){e.className="er";e.textContent="⚠ "+x.slice(1);}else{e.textContent=x;if(x[0]==="⚠")e.className="wn";}dt.appendChild(e)});
   $("#sub").textContent=saved?"Cargado "+cuando(t)+" · Guardado en este navegador hasta "+cuando(t+TTL)+", después te lo pido de nuevo."
     :"Cargado "+cuando(t)+" · Este navegador no permite guardarlo: si cierras la página tendrás que subirlo otra vez.";
 }
@@ -776,9 +815,9 @@ function showEmpty(note,cls){
 }
 function useBuffer(buf,name,t,openSoc){
   if(typeof XLSX==="undefined")throw new Error("No cargó el lector de Excel. Revisa tu conexión a internet y recarga la página.");
-  const{out,sinPrecio,dup,r66,exc,ocultas}=parseExcel(buf);
+  const{out,sinPrecio,dup,hojas,copias,anom,exc,ocultas,avisos}=parseExcel(buf);
   ALL=out;EXC=exc;SEL=[];refreshVis();buildVoc();
-  LOADED={name,t,sinPrecio,dup,r66,ocultas,saved:false};
+  LOADED={name,t,sinPrecio,dup,hojas,copias,anom,ocultas,avisos,saved:false};
   renderSocios(openSoc||VIS.length<ALL.length);fillLists();SHOWN=10;run();   // abierto si hay socios ocultos
 }
 function clearData(){ALL=[];VIS=[];RES=[];EXC=[];SEL=[];LOADED=null;VOC=null;$("#res").textContent="";$("#chips").textContent="";updateBar()}
@@ -820,9 +859,9 @@ $("#socAll").onclick=()=>socSetAll(true);
 $("#socNone").onclick=()=>socSetAll(false);
 $("#barCopy").onclick=()=>{if(SEL.length)copy(resumen(SEL.map(id=>ALL[id])),"Tanda de "+SEL.length+" copiada ✓")};
 $("#barClr").onclick=()=>{SEL=[];updateBar()};
-["q","marca","modelo","amin","amax","pmin","pmax","caja","color","carr","ciudad","cita","ocultas"].forEach(id=>{const el=$("#"+id);el.addEventListener("input",go);el.addEventListener("change",go)});
+["q","marca","modelo","amin","amax","pmin","pmax","caja","color","carr","ciudad","cita","ocultas","anomf"].forEach(id=>{const el=$("#"+id);el.addEventListener("input",go);el.addEventListener("change",go)});
 $("#ocultas").addEventListener("change",()=>{if(!$("#ocultas").checked){SEL=SEL.filter(id=>!ALL[id].oculta);updateBar()}});
-$("#clr").onclick=()=>{["q","marca","modelo","amin","amax","pmin","pmax","caja","color","carr","ciudad"].forEach(id=>$("#"+id).value="");$("#cita").checked=false;$("#ocultas").checked=false;SEL=SEL.filter(id=>!ALL[id].oculta);updateBar();go()};
+$("#clr").onclick=()=>{["q","marca","modelo","amin","amax","pmin","pmax","caja","color","carr","ciudad"].forEach(id=>$("#"+id).value="");$("#cita").checked=false;$("#ocultas").checked=false;$("#anomf").checked=false;SEL=SEL.filter(id=>!ALL[id].oculta);updateBar();go()};
 $("#th").onclick=()=>{const r=document.documentElement,dark=r.dataset.theme?r.dataset.theme==="dark":matchMedia("(prefers-color-scheme:dark)").matches;r.dataset.theme=dark?"light":"dark"};
 setInterval(expireIfDue,6e4);
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)expireIfDue()});
